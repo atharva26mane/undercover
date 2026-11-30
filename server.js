@@ -2949,8 +2949,66 @@ function admCmd(ws, m) {
   if (m.t === 'admfbdel') { ADM.feedback = ADM.feedback.filter((f) => f.id !== m.id); admSave(); return admSend(ws); }
 }
 
+
+// ---- "Play on this phone" + friends' own phones: the host phone runs the game, friends join with a code and
+// only receive their own secret card. The server just passes each card to the right phone.
+const PLINK = new Map();
+function plCode() { for (;;) { let c = ''; for (let i = 0; i < 4; i++) c += ALPHABET[crypto.randomInt(ALPHABET.length)]; if (!rooms.has(c) && !PLINK.has(c)) return c; } }
+function plGuests(pl) { return [...pl.guests.values()].map((g) => ({ id: g.id, name: g.name, on: !!(g.ws && g.ws.readyState === 1) })); }
+function plTellHost(pl) { if (pl.host && pl.host.readyState === 1) send(pl.host, { t: 'plg', code: pl.code, guests: plGuests(pl) }); }
+function plJoin(ws, m) { // returns true when the code belongs to a phone link
+  const code = clean(m.code, 4).toUpperCase(), pl = PLINK.get(code);
+  if (!pl) return false;
+  const name = clean(m.name, 14);
+  if (!name) { errTo(ws, 'Enter your name'); return true; }
+  if (ws.ctx) { errTo(ws, 'Leave your current room first'); return true; }
+  if (badHit(ws.ip, 30)) { errTo(ws, 'Too many tries, wait a minute'); return true; }
+  let g = [...pl.guests.values()].find((q) => norm(q.name) === norm(name));
+  if (g && g.ws && g.ws.readyState === 1 && g.ws !== ws) { errTo(ws, 'That name is taken in this game'); return true; }
+  if (!g) {
+    if (pl.guests.size >= 15) { errTo(ws, 'This game is full'); return true; }
+    g = { id: rid(), name, ws, last: null };
+    pl.guests.set(g.id, g);
+  }
+  g.ws = ws; ws.pl = { code, id: g.id }; pl.touched = Date.now();
+  send(ws, { t: 'plj', code, id: g.id, name: g.name });
+  if (g.last) send(ws, { t: 'plc', c: g.last });
+  plTellHost(pl);
+  return true;
+}
+function plLeave(ws, gone) {
+  const x = ws.pl; if (!x) return; ws.pl = null;
+  const pl = PLINK.get(x.code), g = pl && pl.guests.get(x.id);
+  if (!g) return;
+  if (gone) pl.guests.delete(x.id); else g.ws = null;
+  plTellHost(pl);
+}
+function plHandle(ws, m) {
+  if (m.t === 'plnew') {
+    let pl = m.code ? PLINK.get(clean(m.code, 4).toUpperCase()) : null;
+    if (pl && pl.host && pl.host !== ws && pl.host.readyState === 1 && pl.hostCid !== ws.cid) pl = null; // someone else's game
+    if (!pl) { pl = { code: plCode(), host: ws, hostCid: ws.cid, guests: new Map(), touched: Date.now() }; PLINK.set(pl.code, pl); }
+    pl.host = ws; pl.hostCid = ws.cid; ws.plHost = pl.code; pl.touched = Date.now();
+    return plTellHost(pl);
+  }
+  if (m.t === 'plsend') { // host -> each friend's own card
+    const pl = PLINK.get(ws.plHost); if (!pl || pl.host !== ws || !m.cards || typeof m.cards !== 'object') return;
+    pl.touched = Date.now();
+    for (const id of Object.keys(m.cards).slice(0, 20)) {
+      const g = pl.guests.get(id), c = m.cards[id];
+      if (!g || !c || typeof c !== 'object' || JSON.stringify(c).length > 1500) continue;
+      g.last = c; if (g.ws && g.ws.readyState === 1) send(g.ws, { t: 'plc', c });
+    }
+    return;
+  }
+  if (m.t === 'plkick') { const pl = PLINK.get(ws.plHost); const g = pl && pl.host === ws && pl.guests.get(String(m.id)); if (g) { if (g.ws) send(g.ws, { t: 'plend', why: 'The host removed you' }); if (g.ws) g.ws.pl = null; pl.guests.delete(g.id); plTellHost(pl); } return; }
+  if (m.t === 'plclose') { const pl = PLINK.get(ws.plHost); if (pl && pl.host === ws) { for (const g of pl.guests.values()) if (g.ws) { send(g.ws, { t: 'plend', why: 'The host closed the game' }); g.ws.pl = null; } PLINK.delete(pl.code); } ws.plHost = null; return; }
+  if (m.t === 'plleave') return plLeave(ws, true);
+}
+setInterval(() => { const now = Date.now(); for (const [c, pl] of PLINK) if (now - pl.touched > 6 * 3600000) PLINK.delete(c); }, 600000);
 function handle(ws, m) {
   if (!m || typeof m.t !== 'string') return;
+  if (m.t.startsWith('pl') && m.t.length <= 7) { plHandle(ws, m); if (m.t === 'plnew' || m.t === 'plsend' || m.t === 'plkick' || m.t === 'plclose' || m.t === 'plleave') return; }
   // ---- before joining a room
   if (m.t === 'create') {
     const name = clean(m.name, 14);
@@ -2966,6 +3024,7 @@ function handle(ws, m) {
   if (m.t === 'join') {
     const name = clean(m.name, 14);
     const room = rooms.get(clean(m.code, 4).toUpperCase());
+    if (!room && plJoin(ws, m)) return;
     if (!name) return errTo(ws, 'Enter your name');
     if (!room) { if (badHit(ws.ip, 15)) return errTo(ws, 'Too many tries, wait a minute'); return errTo(ws, 'No lobby with that code'); }
     if ([...room.players.values()].filter((q) => !q.left).length >= MAX_PLAYERS) return errTo(ws, 'Lobby is full');
@@ -4082,6 +4141,7 @@ function handle(ws, m) {
 
 wss.on('connection', (ws, req) => {
   ws.isAlive = true; ws.rl = 0; ws.rh = 0;
+  try { ws.cid = clean(new URL(req.url, 'http://x').searchParams.get('c') || '', 24); } catch (e) { ws.cid = ''; }
   ws.uid = rid(); ws.since = Date.now(); ws.ip = ipOf(req); ws.ua = String(req.headers['user-agent'] || '').slice(0, 220);
   ws.on('pong', () => { ws.isAlive = true; });
   ws.on('message', (raw) => {
@@ -4095,6 +4155,8 @@ wss.on('connection', (ws, req) => {
   });
   ws.on('close', () => {
     frLogout(ws);
+    if (ws.pl) plLeave(ws, false);
+    if (ws.plHost) { const pl = PLINK.get(ws.plHost); if (pl && pl.host === ws) pl.host = null; }
     const ctx = ws.ctx;
     const room = ctx && rooms.get(ctx.code);
     const p = room && room.players.get(ctx.pid);

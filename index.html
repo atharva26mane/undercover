@@ -6632,6 +6632,16 @@ body.tpmode #toast{top:calc(72px + env(safe-area-inset-top))}
 body.inroom main#app{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 body.inroom:has(.startbar) main#app{padding-bottom:0}
 body.tpmode #namechip{display:none!important}
+
+/* v92: friends on their own phones */
+.plbox{margin:10px 0}
+.plopen{width:100%;min-height:48px;border-style:dashed}
+.plon{text-align:center}
+.plcode{font:900 44px/1 var(--f-mono,monospace);letter-spacing:.18em;margin:6px 0;padding:6px 0}
+.tag.plt{font-size:11px;margin-left:6px;white-space:nowrap}.tag.plt.off{opacity:.55}
+.plwait{padding:28px 14px}.plspin{font-size:44px;animation:plp 1.6s ease-in-out infinite}
+@keyframes plp{0%,100%{transform:scale(1)}50%{transform:scale(1.12)}}
+@media (prefers-reduced-motion:reduce){.plspin{animation:none}}
 </style>
 <div id="net">Reconnecting…</div>
 <div id="wrap"><header id="hdr"></header><main id="app"></main></div>
@@ -6753,6 +6763,8 @@ body.tpmode #namechip{display:none!important}
       open = true; retry = 0; document.getElementById('net').style.display = 'none'; bootDone();
       sendHello(true); frAuth(); if (load('uc.adm')) ws.send(JSON.stringify({ t: 'adm', token: load('uc.adm') }));
       if (session) ws.send(JSON.stringify({ t: 'rejoin', code: session.code, token: session.token }));
+      if (L && L.plCode) ws.send(JSON.stringify({ t: 'plnew', code: L.plCode }));
+      if (PG && mode === 'plguest') ws.send(JSON.stringify({ t: 'join', code: PG.code, name: PG.name }));
       var q = queue; queue = []; q.forEach(function (m) { ws.send(JSON.stringify(m)); });
     };
     ws.onmessage = function (ev) {
@@ -6774,6 +6786,10 @@ body.tpmode #namechip{display:none!important}
   window.addEventListener('popstate', function () { try { if (S && S.me) { history.pushState({ g: 1 }, ''); navArmed = true; if (confirm('Leave this lobby / game?')) { send({ t: 'leave' }); } } } catch (e) { /* ignore */ } });
   function onMsg(m) {
     if (m.t === 'joined') { session = { id: m.id, token: m.token, code: m.code }; store('uc.session', JSON.stringify(session)); store('uc.last', m.code); hideWait(); setTimeout(sendProfilePhoto, 900); vapidKey = m.vapid || null; if (load('uc.push') === 'on') enablePush(false); setTimeout(function () { send({ t: 'vis', hidden: document.visibilityState === 'hidden' }); }, 300); }
+    else if (m.t === 'plg') { if (L) plOnGuests(m); }
+    else if (m.t === 'plj') { PG = { code: m.code, id: m.id, name: m.name, c: null }; store('uc.pg', JSON.stringify(PG)); mode = 'plguest'; hideWait(); render(); }
+    else if (m.t === 'plc') { if (PG) { PG.c = m.c; store('uc.pg', JSON.stringify(PG)); if (mode !== 'plguest') mode = 'plguest'; render(); } }
+    else if (m.t === 'plend') { PG = null; store('uc.pg', null); if (mode === 'plguest') { mode = 'hub'; } toast(m.why || 'Game ended'); render(); }
     else if (m.t === 'state') {
       offset = m.now - Date.now();
       var phaseChanged = !S || S.phase !== m.phase;
@@ -6992,6 +7008,7 @@ body.tpmode #namechip{display:none!important}
   /* ---------- header ---------- */
   var hdr = document.getElementById('hdr');
   function renderHeader() {
+    if (!S && mode === 'plguest') return fill(hdr, h('span', { class: 'logo' }, logoText()), h('div', { class: 'hdr-r' }, setBtn(), PG ? h('span', { class: 'chip' }, PG.code) : null, h('button', { class: 'link', type: 'button', onclick: function () { if (confirm('Leave this game?')) { send({ t: 'plleave' }); PG = null; store('uc.pg', null); mode = 'hub'; render(); } } }, 'Leave')));
     if (!S) return fill(hdr, h('span', { class: 'logo' }, logoText()), h('div', { class: 'hdr-r' }, setBtn(), mode === 'hub' ? null : h('button', { class: 'link', type: 'button', onclick: goBack }, (mode === 'menu' || mode === 'profile' || (mode === 'online' && wantGame)) ? '← Games' : '← Menu')));
     var parts = [];
     if (S.round > 0 && S.phase !== 'lobby') parts.push(h('span', { class: 'tag rtag' }, 'R' + S.round));
@@ -8322,7 +8339,7 @@ body.tpmode #namechip{display:none!important}
   function syncNameChip() {
     if (!nameChip) { nameChip = h('button', { type: 'button', id: 'namechip', onclick: function () { if (!S) { mode = 'profile'; render(); } else if (S.phase === 'lobby') { var ni = h('input', { type: 'text', maxlength: 14, value: savedName, autocomplete: 'off', style: 'width:100%;padding:12px;border-radius:12px;border:3px solid #14123a;font:800 18px Nunito,system-ui,sans-serif;box-sizing:border-box' }); uxOpen(h('h3', null, 'Your name'), ni, h('button', { type: 'button', class: 'ux-b', style: 'margin-top:10px', onclick: function () { var v = ni.value.trim(); if (!v) return toast('Enter a name'); savedName = v; store('uc.name', v); send({ t: 'rename', name: v }); sendHello(true); uxClose(); render(); } }, 'Save'), h('button', { type: 'button', class: 'ux-b gh', style: 'margin-top:8px', onclick: function () { uxClose(); openFeedbackShot(); } }, '💬 Send feedback'), h('button', { type: 'button', class: 'ux-b gh', style: 'margin-top:8px', onclick: uxClose }, 'Cancel')); } else openFeedbackShot(); } }); document.body.appendChild(nameChip); }
     var n = (S && S.me && S.me.name) || savedName || '';
-    nameChip.style.display = n && mode !== 'profile' ? '' : 'none';
+    nameChip.style.display = n && mode !== 'profile' && mode !== 'plguest' ? '' : 'none';
     document.body.classList.toggle('inroom', !!S);
     if (!window.__ncScroll) { window.__ncScroll = 1; window.addEventListener('scroll', function () { if (nameChip) nameChip.classList.toggle('away', window.scrollY > 70); }, { passive: true }); }
     var t = '👤 ' + n; if (nameChip.textContent !== t) nameChip.textContent = t;
@@ -9396,8 +9413,32 @@ body.tpmode #namechip{display:none!important}
   if (!('whiteTries' in L.cfg)) L.cfg.whiteTries = 2;
   if (!('sheriff' in L.cfg)) L.cfg.sheriff = true;
   if (!Array.isArray(L.cfg.modes) || !L.cfg.modes.length) L.cfg.modes = ['mix'];
-  function saveSolo() { store('uc.solo', JSON.stringify(L)); }
-  var mode = (session || /[?&]c=/.test(location.search)) ? 'online' : (L.step !== 'roster' ? 'solo' : 'hub');
+  /* ---------- friends on their own phones (Play on this phone + join with a code) ---------- */
+  var PL = { code: L && L.plCode || null, guests: [], sent: {} }, plRefresh = function () {}, PG = null;
+  try { PG = JSON.parse(load('uc.pg') || 'null'); } catch (e) { PG = null; }
+  function plClose() { send({ t: 'plclose' }); PL.code = null; PL.guests = []; PL.sent = {}; if (L) { L.plCode = null; L.roster.forEach(function (r) { delete r.ph; }); if (L.players) L.players.forEach(function (p) { delete p.ph; }); } store('uc.solo', JSON.stringify(L)); plRefresh(); }
+  function plUniq(nm) { var k = 2, base = nm.slice(0, 12), t = nm; while (L.roster.some(function (r) { return normW(r.name) === normW(t); })) t = base + ' ' + (k++); return t; }
+  function plOnGuests(m) {
+    PL.code = m.code; L.plCode = m.code; PL.guests = m.guests || []; PL.sent = {};
+    PL.guests.forEach(function (g) { if (!L.roster.some(function (r) { return r.ph === g.id; })) L.roster.push({ name: plUniq(g.name), score: 0, ph: g.id }); });
+    if (L.step === 'roster') for (var q = L.roster.length - 1; q >= 0; q--) if (L.roster[q].ph && !PL.guests.some(function (g) { return g.id === L.roster[q].ph; })) L.roster.splice(q, 1);
+    store('uc.solo', JSON.stringify(L)); plRefresh(); plSync();
+  }
+  function plCard(g) { // what one friend's phone is allowed to see
+    var P = L.players, p = P && P.filter(function (q) { return q.ph === g.id; })[0];
+    if (!p || { roster: 1, spin: 1 }[L.step]) return { s: 'wait', n: g.name };
+    var over = L.step === 'over', out = !p.alive;
+    var note = p.role === 'white' ? (L.cfg.hint && L.pair && L.pair.cat ? 'Mr. White · hint: ' + L.pair.cat : 'You are Mr. White — listen and bluff') : p.role === 'joker' ? 'Joker: get yourself voted out to win!' : p.sheriff ? '🤠 You are the SHERIFF: 1 bullet. Shoot an impostor = they are out. Anyone else = YOU are out' : 'Give one subtle clue on your turn';
+    return { s: 'card', n: p.name, word: p.role === 'white' ? '' : p.word, note: note, alive: p.alive, role: out || over ? p.role : null, over: over, win: over ? L.winner : null };
+  }
+  function plSync() {
+    if (!L || !PL.code || !open) return;
+    var cards = {}, any = false;
+    PL.guests.forEach(function (g) { var c = plCard(g), j = JSON.stringify(c); if (PL.sent[g.id] !== j) { PL.sent[g.id] = j; cards[g.id] = c; any = true; } });
+    if (any) send({ t: 'plsend', cards: cards });
+  }
+  function saveSolo() { store('uc.solo', JSON.stringify(L)); plSync(); }
+  var mode = PG ? 'plguest' : (session || /[?&]c=/.test(location.search)) ? 'online' : (L.step !== 'roster' ? 'solo' : 'hub');
   var IN_ROUND = { spin: 1, reveal: 1, play: 1, result: 1 };
   function goMenu() {
     var backTo = wantGame ? 'hub' : 'menu'; wantGame = null;
@@ -9471,7 +9512,7 @@ body.tpmode #namechip{display:none!important}
     roles = spreadRoles(roles, (L.players || []).filter(function (p) { return isImpR(p.role); }).map(function (p) { return p.name; }));
     var prevStarter = L.players && L.players.length ? (L.players[L.starter % L.players.length] || {}).name : null;
     L.pair = drawPair();
-    L.players = L.roster.map(function (r, i) { var ro = roles[i]; return { name: r.name, role: ro, word: ro === 'civilian' || ro === 'joker' ? L.pair.civilian : ro === 'undercover' ? L.pair.undercover : '', alive: true, seen: false }; });
+    L.players = L.roster.map(function (r, i) { var ro = roles[i]; return { ph: r.ph || null, name: r.name, role: ro, word: ro === 'civilian' || ro === 'joker' ? L.pair.civilian : ro === 'undercover' ? L.pair.undercover : '', alive: true, seen: !!r.ph }; });
     if (L.cfg.sheriff && c.u + c.w > 0) { var civI = L.players.map(function (_, i) { return i; }).filter(function (i) { return L.players[i].role === 'civilian'; }); if (civI.length) L.players[civI[rnd(civI.length)]].sheriff = true; }
     // random first player each round (not the same person as last round); everything else follows the seats clockwise
     var starters = L.players.map(function (_, i) { return i; }).filter(function (i) { return L.players[i].name !== prevStarter; });
@@ -9592,6 +9633,38 @@ body.tpmode #namechip{display:none!important}
     return wrap;
   }
 
+
+  /* A friend who joined a phone game with the code: they only see their own secret card. */
+  screens.plguest = function () {
+    var root = h('div'), peeking = false, lastKey = '';
+    function paint() {
+      var c = PG && PG.c;
+      if (!c || c.s === 'wait') {
+        lastKey = '';
+        return fill(root, h('h1', null, 'You are in'), h('p', { class: 'sub' }, 'Playing as ' + (PG ? PG.name : '')),
+          h('div', { class: 'card center plwait' }, h('div', { class: 'plspin', 'aria-hidden': 'true' }, '📱'), h('h2', null, 'Waiting for the host to start the round…'), h('p', { class: 'mute small' }, 'Your secret word will appear here. Keep this screen open.')));
+      }
+      var key = c.word + '|' + c.alive + '|' + c.over;
+      if (key === lastKey && root.firstChild) return; lastKey = key; peeking = false;
+      var w = c.word || 'No word', size = w.length > 12 ? 24 : w.length > 8 ? 30 : 36;
+      var status = h('span', { class: 'pill' }, 'Shutter closed');
+      var stage = h('div', { class: 'stage' }, h('div', { class: 's-lbl' }, 'SECRET ASSIGNMENT'), h('div', { class: 's-word', style: 'font-size:' + size + 'px' }, w), h('div', { class: 's-note' }, c.note),
+        h('div', { class: 'shutter' }, h('div', { class: 'plaque' }, h('b', null, 'Top secret chit'), h('span', null, 'Hold the orange button to peek'))));
+      var hold = h('button', { class: 'btn primary hold', type: 'button' }, 'Hold thumb here to see word');
+      function open(on) { stage.classList.toggle('peeking', on); hold.classList.toggle('down', on); if (on) { if (!peeking) buzz(25); peeking = true; fill(status, 'Peeking now'); } else if (peeking) fill(status, 'Hidden safely ✓'); }
+      hold.addEventListener('pointerdown', function (e) { e.preventDefault(); try { hold.setPointerCapture(e.pointerId); } catch (er) {} open(true); });
+      ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (ev) { hold.addEventListener(ev, function () { open(false); }); });
+      hold.addEventListener('keydown', function (e) { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); open(true); } });
+      hold.addEventListener('keyup', function () { open(false); });
+      hold.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+      var banner = c.over ? h('div', { class: 'card center' }, h('h2', null, c.win === 'civilians' ? '🎉 Civilians win!' : c.win === 'impostors' ? '🕵️ The impostors win!' : c.win === 'white' ? '⚪ Mr. White wins!' : c.win === 'joker' ? '🃏 The Joker wins!' : 'Round over'), h('p', { class: 'mute small' }, 'You were ' + roleLabel(c.role) + '. Wait for the host to start the next round.'))
+        : !c.alive ? h('div', { class: 'card center' }, h('h2', null, 'You are out'), h('p', { class: 'mute small' }, 'You were ' + roleLabel(c.role) + '. Watch the rest of the game!')) : null;
+      fill(root, h('div', { class: 'row', style: 'justify-content:space-between' }, h('h1', null, c.n + '\'s word'), status), banner, stage, h('div', { class: 'gap' }), c.alive && !c.over ? hold : null,
+        h('p', { class: 'mute small center' }, 'The host phone runs voting and kicks. This is only your secret word.'));
+    }
+    return { root: root, update: paint };
+  };
+
   screens.solo = function () {
     var root = h('div'), timers = [], celebrated = {};
     function stopTimers() { timers.forEach(clearTimeout); timers = []; }
@@ -9628,6 +9701,19 @@ body.tpmode #namechip{display:none!important}
       var uS = stepper(0, 10, 1, function (v) { cfg.u = v; cfg.manual = true; refresh(); });
       var wS = stepper(0, 5, 1, function (v) { cfg.w = v; cfg.manual = true; refresh(); });
       var start = h('button', { class: 'btn primary', type: 'button', onclick: function () { var e = checkSetup(); if (e) return toast(e); dealRoles(); go('spin'); } }, 'Start round & pick 1st speaker →');
+      var plBox = h('div', { class: 'plbox' });
+      function plPaint() {
+        var on = PL.code, n = R.filter(function (r) { return r.ph; }).length;
+        fill(plBox, on
+          ? h('div', { class: 'card tight plon' }, h('div', { class: 'lbl-mono' }, 'FRIENDS JOIN FROM THEIR OWN PHONE'),
+              h('div', { class: 'plcode', 'aria-label': 'Code ' + PL.code.split('').join(' ') }, PL.code),
+              h('p', { class: 'mute small center' }, 'On their phone: open this site, tap Join a lobby, type the code. ' + (n ? n + ' joined.' : 'Nobody yet.')),
+              h('div', { class: 'row', style: 'justify-content:center;gap:8px' },
+                h('button', { class: 'btn small', type: 'button', onclick: function () { var t = location.origin; if (navigator.share) navigator.share({ text: 'Join my Undercover game: code ' + PL.code, url: t }).catch(function () {}); else { try { navigator.clipboard.writeText(PL.code); } catch (e) {} toast('Code copied'); } } }, 'Share code'),
+                h('button', { class: 'btn small danger', type: 'button', onclick: function () { if (!n || confirm('Close phone joining? Friends on their phones will be disconnected.')) { plClose(); } } }, 'Stop')))
+          : h('button', { class: 'btn plopen', type: 'button', onclick: function () { send({ t: 'plnew', code: L.plCode || '' }); toast('Getting a code…'); } }, '📱 Let friends join from their own phones'));
+      }
+      plRefresh = function () { plPaint(); paint(); refresh(); };
       function taken(nm, except) { return R.some(function (r, i) { return i !== except && normW(r.name) === normW(nm); }); }
       function nextDefault() { var k = R.length + 1; while (taken('Player ' + k, -1)) k++; return 'Player ' + k; }
       function addP() {
@@ -9640,7 +9726,7 @@ body.tpmode #namechip{display:none!important}
       function removeAt(i, row) {
         if (busy) return; busy = true;
         row.classList.add('leave');
-        later(function () { busy = false; R.splice(i, 1); saveSolo(); refresh(); }, 220);
+        later(function () { busy = false; if (R[i] && R[i].ph) send({ t: 'plkick', id: R[i].ph }); R.splice(i, 1); saveSolo(); refresh(); }, 220);
       }
       function startDrag(e, i) {
         if (R.length < 2 || busy) return;
@@ -9701,6 +9787,7 @@ body.tpmode #namechip{display:none!important}
           } else {
             row.appendChild(h('button', { class: 'rname', type: 'button', onclick: function () { editing = i; paint(); } }, r.name));
           }
+          if (r.ph) { var gg = PL.guests.filter(function (q) { return q.id === r.ph; })[0]; row.appendChild(h('span', { class: 'tag plt' + (gg && gg.on ? '' : ' off') }, gg && gg.on ? '📱 own phone' : '📱 offline')); }
           if (anyScore) row.appendChild(h('span', { class: 'pts' }, r.score + ' PTS'));
           row.appendChild(h('button', { class: 'rx', type: 'button', 'aria-label': 'Remove ' + r.name, onclick: function () { removeAt(i, row); } }, '✕'));
           return row;
@@ -9711,12 +9798,13 @@ body.tpmode #namechip{display:none!important}
         paint(); uS.set(cfg.u); wS.set(cfg.w);
         fill(info, n + ' players → ' + Math.max(0, n - cfg.u - cfg.w) + ' Civilian · ' + cfg.u + ' Undercover · ' + cfg.w + ' Mr. White');
         fill(autoRow, cfg.manual ? h('button', { class: 'link', type: 'button', onclick: function () { cfg.manual = false; refresh(); } }, 'Set roles automatically') : null);
-        fill(err, e || ''); start.disabled = !!e; saveSolo();
+        fill(err, e || ''); start.disabled = !!e; plPaint(); saveSolo();
       }
       var node = h('div', null,
         h('h1', null, 'Seating circle'),
         h('p', { class: 'sub' }, 'Drag ☰ into the order you sit. Tap a name to edit it.'),
         h('div', { class: 'addrow' }, addIn, h('button', { class: 'btn yellow', type: 'button', onclick: addP }, '+ Add')),
+        plBox,
         h('div', { class: 'gap' }),
         list,
         h('div', { class: 'tools' },
@@ -12804,7 +12892,7 @@ body.tpmode #namechip{display:none!important}
   };
   function dwOnOps(ops) { if (cur && cur.dops) cur.dops(ops); else ops.forEach(dwApply); }
   function keyFor() {
-    if (!S) return mode === 'menu' ? 'menu' : mode === 'solo' ? 'solo' : mode === 'hub' ? 'hub' : mode === 'profile' ? 'profile' : mode === 'admin' ? 'admin' : mode === 'friends' ? 'friends' : 'home';
+    if (!S) return mode === 'menu' ? 'menu' : mode === 'solo' ? 'solo' : mode === 'plguest' ? 'plguest' : mode === 'hub' ? 'hub' : mode === 'profile' ? 'profile' : mode === 'admin' ? 'admin' : mode === 'friends' ? 'friends' : 'home';
     if (S.game === 'football') return S.phase === 'lobby' ? 'flobby' : (S.phase === 'pkaim' || S.phase === 'pkshow') ? 'fpen' : 'fgame';
     if (S.game === 'race') return S.phase === 'lobby' ? 'rlobby' : 'rgame';
     if (S.game === 'uno') return S.phase === 'lobby' ? 'ulobby' : 'ugame';
