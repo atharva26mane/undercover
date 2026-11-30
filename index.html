@@ -6642,6 +6642,14 @@ body.tpmode #namechip{display:none!important}
 .plwait{padding:28px 14px}.plspin{font-size:44px;animation:plp 1.6s ease-in-out infinite}
 @keyframes plp{0%,100%{transform:scale(1)}50%{transform:scale(1.12)}}
 @media (prefers-reduced-motion:reduce){.plspin{animation:none}}
+
+.cluebox .addrow{margin-top:8px}.cturn{margin-top:8px}
+.clist{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.cchip{border:2px solid var(--ink);background:#fff;color:var(--ink);border-radius:999px;padding:6px 10px;font:700 13px 'Nunito',system-ui,sans-serif;min-height:34px}
+.plpub h2{margin:0 0 8px}.plseats{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.plseat{border:2px solid var(--ink);border-radius:999px;padding:4px 10px;font:800 12px 'Nunito',system-ui,sans-serif;background:#fff;color:var(--ink)}
+.plseat.turn{background:var(--yellow);box-shadow:0 0 0 3px var(--violet)}.plseat.out{opacity:.5;text-decoration:line-through}
+.plround{margin-top:6px}
 </style>
 <div id="net">Reconnecting…</div>
 <div id="wrap"><header id="hdr"></header><main id="app"></main></div>
@@ -6763,7 +6771,7 @@ body.tpmode #namechip{display:none!important}
       open = true; retry = 0; document.getElementById('net').style.display = 'none'; bootDone();
       sendHello(true); frAuth(); if (load('uc.adm')) ws.send(JSON.stringify({ t: 'adm', token: load('uc.adm') }));
       if (session) ws.send(JSON.stringify({ t: 'rejoin', code: session.code, token: session.token }));
-      if (L && L.plCode) ws.send(JSON.stringify({ t: 'plnew', code: L.plCode }));
+      if (L && L.plCode) ws.send(JSON.stringify({ t: 'plnew', code: L.plCode, name: load('uc.name') || 'Host' }));
       if (PG && mode === 'plguest') ws.send(JSON.stringify({ t: 'join', code: PG.code, name: PG.name }));
       var q = queue; queue = []; q.forEach(function (m) { ws.send(JSON.stringify(m)); });
     };
@@ -6787,6 +6795,8 @@ body.tpmode #namechip{display:none!important}
   function onMsg(m) {
     if (m.t === 'joined') { session = { id: m.id, token: m.token, code: m.code }; store('uc.session', JSON.stringify(session)); store('uc.last', m.code); hideWait(); setTimeout(sendProfilePhoto, 900); vapidKey = m.vapid || null; if (load('uc.push') === 'on') enablePush(false); setTimeout(function () { send({ t: 'vis', hidden: document.visibilityState === 'hidden' }); }, 300); }
     else if (m.t === 'plg') { if (L) plOnGuests(m); }
+    else if (m.t === 'plv') { PSV.voice = m.voice || []; PSV.players = m.players || []; PCS.players = PSV.players; PCS.voice = PSV.voice; syncVoice(); paintChat(); }
+    else if (m.t === 'plchats') { chatList = (m.list || []).slice(); paintChat(); }
     else if (m.t === 'plj') { PG = { code: m.code, id: m.id, name: m.name, c: null }; store('uc.pg', JSON.stringify(PG)); mode = 'plguest'; hideWait(); render(); }
     else if (m.t === 'plc') { if (PG) { PG.c = m.c; store('uc.pg', JSON.stringify(PG)); if (mode !== 'plguest') mode = 'plguest'; render(); } }
     else if (m.t === 'plend') { PG = null; store('uc.pg', null); if (mode === 'plguest') { mode = 'hub'; } toast(m.why || 'Game ended'); render(); }
@@ -6830,7 +6840,7 @@ body.tpmode #namechip{display:none!important}
     else if (/^(tstats|twimg|tmres)$/.test(m.t)) { if (window.tpMsg) window.tpMsg(m); }
     else if (m.t === 'photo') { var pk = String(m.name).trim().toLowerCase(); if (m.data) photoMap[pk] = m.data; else delete photoMap[pk]; if (S) render(); }
     else if (m.t === 'chatlog') { chatList = (m.list || []).filter(function (x) { return x.sys || !isMuted(x.name); }); chatUnread = 0; paintChat(); }
-    else if (m.t === 'chat') { if (m.m && !m.m.sys && isMuted(m.m.name)) return; chatList.push(m.m); if (chatList.length > 60) chatList.shift(); if (!chatOpen && !(m.m.id && S && m.m.id === S.me.id)) { chatUnread++; if (!m.m.sys) { floatChat(m.m); buzz(90); } } paintChat(); }
+    else if (m.t === 'chat') { if (m.m && !m.m.sys && isMuted(m.m.name)) return; chatList.push(m.m); if (chatList.length > 60) chatList.shift(); if (!chatOpen && !(m.m.id && CS() && m.m.id === CS().me.id)) { chatUnread++; if (!m.m.sys) { floatChat(m.m); buzz(90); } } paintChat(); }
     else if (m.t === 'words') { // the lobby's "already played" memory, kept on this phone
       if (Array.isArray(m.used)) store('uc.used', JSON.stringify(m.used));
       if (Array.isArray(m.recent)) store('uc.recent', JSON.stringify(m.recent));
@@ -6887,8 +6897,8 @@ body.tpmode #namechip{display:none!important}
     btn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
     return { root: btn, update: paint };
   }
-  function pidx(id) { for (var i = 0; i < S.players.length; i++) if (S.players[i].id === id) return i; return 0; }
-  function nameOf(id) { var p = S.players.filter(function (x) { return x.id === id; })[0]; return p ? p.name : '?'; }
+  function pidx(id) { var P = (CS() || { players: [] }).players; for (var i = 0; i < P.length; i++) if (P[i].id === id) return i; return 0; }
+  function nameOf(id) { var p = ((CS() || { players: [] }).players).filter(function (x) { return x.id === id; })[0]; return p ? p.name : '?'; }
   function roleLabel(r) { return r === 'civilian' ? 'Civilian' : r === 'undercover' ? 'Undercover' : r === 'white' ? 'Mr. White' : r === 'joker' ? 'Joker 🤡' : ''; }
   function roleCls(r) { return r === 'civilian' ? 'civ' : r === 'undercover' ? 'und' : r === 'joker' ? 'jok' : 'wht'; }
   function roleTag(r) { return r ? h('span', { class: 'tag ' + roleCls(r) }, roleLabel(r)) : null; }
@@ -7372,6 +7382,14 @@ body.tpmode #namechip{display:none!important}
     reactBar.style.display = on ? '' : 'none';
     document.body.classList.toggle('has-reacts', !!on);
   }
+  /* phone link (Play on this phone + friends' own phones): the same chat and voice parts, fed by a small stand-in state */
+  var PCS = { game: 'plink', phase: 'play', settings: { chat: true, chatSlow: 2, reacts: false }, me: { id: '', host: false, muteUntil: 0 }, players: [], voice: [] };
+  function CS() {
+    if (S) return S;
+    if (typeof PG !== 'undefined' && PG) { PCS.me.id = PG.id; PCS.me.host = false; return PCS; }
+    if (typeof L !== 'undefined' && L && typeof PL !== 'undefined' && PL.code) { PCS.me.id = 'H'; PCS.me.host = true; return PCS; }
+    return null;
+  }
   /* chat: slow mode, only during discussion, host can mute, secret words blocked */
   var chatList = [], chatOpen = false, chatUnread = 0, chatNextAt = 0;
   var chatBtn = h('button', { class: 'chatbtn', type: 'button', 'aria-label': 'Chat', onclick: function () { chatOpen = !chatOpen; chatUnread = chatOpen ? 0 : chatUnread; if (chatOpen) clearFloats(); paintChat(); } }, '💬', h('b', { class: 'badge' }));
@@ -7381,34 +7399,34 @@ body.tpmode #namechip{display:none!important}
   var chatSheet = h('div', { class: 'chatsheet' }, h('div', { class: 'chead' }, h('b', null, 'Chat'), chatInfo, h('button', { class: 'link', type: 'button', onclick: function () { chatOpen = false; paintChat(); } }, 'Close')),
     chatMsgs, h('div', { class: 'cin' }, chatInp, chatSend));
   document.body.appendChild(chatBtn); document.body.appendChild(chatSheet);
-  function chatAllowed() { return !!(S && S.settings && S.settings.chat && S.game !== 'undercover'); }
+  function chatAllowed() { var X = CS(); return !!(X && X.settings && X.settings.chat && X.game !== 'undercover'); }
   function sendChat() {
     var t = chatInp.value.trim(); if (!t) return;
     if (!chatAllowed()) return toast('Chat opens during the discussion');
     send({ t: 'chat', text: t }); chatInp.value = ''; // the server checks slow mode, mutes and secret words
   }
   function paintChat() {
-    var on = S && S.settings && S.settings.chat && S.game !== 'undercover';
+    var X = CS(), on = X && X.settings && X.settings.chat && X.game !== 'undercover';
     chatBtn.style.display = on ? '' : 'none';
     document.body.classList.toggle('has-chat', !!on);
     chatSheet.classList.toggle('open', !!(on && chatOpen));
     var badge = chatBtn.querySelector('.badge'); badge.textContent = chatUnread > 9 ? '9+' : chatUnread ? String(chatUnread) : '';
     badge.style.display = chatUnread ? '' : 'none';
     if (!on) return;
-    var allowed = chatAllowed(), muted = S.me.muteUntil && S.me.muteUntil > Date.now() + offset;
+    var allowed = chatAllowed(), muted = X.me.muteUntil && X.me.muteUntil > Date.now() + offset;
     chatInp.disabled = chatSend.disabled = !allowed || !!muted;
     chatInp.placeholder = muted ? '🔇 You are muted for a bit' : allowed ? 'Say something… (no secret words!)' : '🔒 Chat opens during discussion';
-    fill(chatInfo, S.settings.chatSlow ? '' + S.settings.chatSlow + 's' : '');
+    fill(chatInfo, X.settings.chatSlow ? '' + X.settings.chatSlow + 's' : '');
     if (!chatOpen) return;
     var atBottom = chatMsgs.scrollHeight - chatMsgs.scrollTop - chatMsgs.clientHeight < 60;
     var prev = null;
     fill(chatMsgs, chatList.length ? chatList.map(function (c) {
       if (c.sys) { prev = null; return h('div', { class: 'cm sys' }, c.text); }
-      var mine = c.id === S.me.id, idx = pidx(c.id), cont = prev && prev.id === c.id && c.at - prev.at < 120000; prev = c;
+      var mine = c.id === X.me.id, idx = pidx(c.id), cont = prev && prev.id === c.id && c.at - prev.at < 120000; prev = c;
       return h('div', { class: 'cm' + (mine ? ' me' : '') + (cont ? ' cont' : '') }, mine ? null : h('span', { class: 'av' }, avatar(c.name, idx, 'xs')),
         h('div', { class: 'cb' }, mine ? null : h('button', { class: 'cn', type: 'button', onclick: function () {
-          if (S.me.host && c.id !== S.me.id && confirm('Mute ' + c.name + ' for 1 minute?')) send({ t: 'mute', id: c.id });
-        } }, c.name + (S.me.host ? ' ⋯' : '')), h('span', null, c.text), c.at ? h('span', { class: 'ct' }, hhmm(c.at)) : null));
+          if (X.game !== 'plink' && X.me.host && c.id !== X.me.id && confirm('Mute ' + c.name + ' for 1 minute?')) send({ t: 'mute', id: c.id });
+        } }, c.name + (X.game !== 'plink' && X.me.host ? ' ⋯' : '')), h('span', null, c.text), c.at ? h('span', { class: 'ct' }, hhmm(c.at)) : null));
     }) : h('p', { class: 'mute small center' }, 'No messages yet. Roast someone\'s clue 😄'));
     if (atBottom || true) chatMsgs.scrollTop = chatMsgs.scrollHeight;
   }
@@ -8740,7 +8758,9 @@ body.tpmode #namechip{display:none!important}
   var ICE = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] };
   function voiceOK() { return !!(window.RTCPeerConnection && navigator.mediaDevices && navigator.mediaDevices.getUserMedia); }
   function vKey(id) { return String(id); }
-  function offerer(id) { return String(S.me.id) < String(id); } // only one side starts each call, so they never talk over each other
+  function VS() { var X = CS(); if (!X) return null; if (X === S) return S; PSV.me = { id: X.me.id }; return PSV; }
+  var PSV = { me: { id: '' }, voice: [], players: [] };
+  function offerer(id) { return String(VS().me.id) < String(id); } // only one side starts each call, so they never talk over each other
   function voiceStart() {
     if (V.on || V.starting) return;
     if (!voiceOK()) { toast('Voice is not supported on this browser'); return; }
@@ -8748,7 +8768,7 @@ body.tpmode #namechip{display:none!important}
     V.starting = true; paintVoice();
     navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false }).then(function (s) {
       V.starting = false;
-      if (!S) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
+      if (!VS()) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
       V.stream = s; V.on = true; setMic(false); watchLevel('me', s);
       V.joinAt = Date.now(); send({ t: 'vjoin' }); buzz(30);
       V.open = true; vOpenTimer(); toast('You joined voice. Tap the mic to talk'); paintVoice();
@@ -8758,7 +8778,7 @@ body.tpmode #namechip{display:none!important}
     Object.keys(V.peers).forEach(dropPeer);
     if (V.stream) V.stream.getTracks().forEach(function (t) { t.stop(); });
     var was = V.on; V.deaf = false; V.open = false; V.stream = null; V.on = false; V.mic = false; V.starting = false; stopLevels();
-    if (tell && was && S) send({ t: 'vleave' });
+    if (tell && was && VS()) send({ t: 'vleave' });
     paintVoice();
   }
   function setMic(on) { V.mic = on; if (V.stream) V.stream.getAudioTracks().forEach(function (t) { t.enabled = on; }); }
@@ -8796,7 +8816,7 @@ body.tpmode #namechip{display:none!important}
   }
   function flushIce(P) { var q = P.q; P.q = []; q.forEach(function (c) { P.pc.addIceCandidate(c).catch(function () {}); }); }
   function voiceSig(m) {
-    if (!V.on || !S || !V.stream) return;
+    if (!V.on || !VS() || !V.stream) return;
     var id = m.from, d = m.d || {}, P = V.peers[vKey(id)];
     if (d.sdp && d.sdp.type === 'offer') {
       if (!P) P = mkPeer(id);
@@ -8829,8 +8849,8 @@ body.tpmode #namechip{display:none!important}
     if (ch) paintVoice();
   }, 120);
   function syncVoice() {
-    if (!S) { if (V.on || V.starting) voiceStop(false); if (vBox.parentNode) vBox.parentNode.removeChild(vBox); vSig = ''; return; }
-    var ids = S.voice || [], me = S.me.id, inV = ids.indexOf(me) >= 0;
+    var X = VS(); if (!X) { if (V.on || V.starting) voiceStop(false); if (vBox.parentNode) vBox.parentNode.removeChild(vBox); vSig = ''; return; }
+    var ids = X.voice || [], me = X.me.id, inV = ids.indexOf(me) >= 0;
     if (V.on && !inV && Date.now() - V.joinAt > 3000) { V.joinAt = Date.now(); send({ t: 'vjoin' }); } // came back after a dropped connection
     if (V.on && inV) ids.forEach(function (id) { if (id !== me && !V.peers[vKey(id)] && offerer(id)) { mkPeer(id); offer(id); } });
     var keep = {}; ids.forEach(function (id) { keep[vKey(id)] = 1; });
@@ -8846,11 +8866,11 @@ body.tpmode #namechip{display:none!important}
   ICO.vleave = '<path d="M16 17l5-5-5-5M21 12H9M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>';
   ICO.userplus = '<path d="M16 20v-1.5a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V20"/><circle cx="9.5" cy="8" r="3.5"/><path d="M19 8v6M16 11h6"/>';
   function paintVoice() {
-    if (!S) return;
-    var ids = S.voice || [], me = S.me.id;
+    var X = VS(); if (!X) return;
+    var ids = X.voice || [], me = X.me.id;
     var talking = ids.filter(function (id) { return V.speaking[id === me ? 'me' : vKey(id)]; });
     var bad = Object.keys(V.peers).filter(function (k) { return V.peers[k].failed; });
-    var sig = [V.on, V.mic, V.deaf, V.open, V.starting, !load('uc.vhint'), FR.me && /lobby/.test(curKey || ''), ids.join(','), talking.join(','), bad.join(','), S.players.length, Object.keys(MUTE).length].join('|');
+    var sig = [V.on, V.mic, V.deaf, V.open, V.starting, !load('uc.vhint'), FR.me && /lobby/.test(curKey || ''), ids.join(','), talking.join(','), bad.join(','), X.players.length, Object.keys(MUTE).length].join('|');
     if (sig === vSig) return; vSig = sig;
     var showHint = !V.on && !V.starting && !load('uc.vhint');
     var main = h('button', { class: 'vmain' + (V.on ? (V.mic ? ' live' : ' muted') : ''), type: 'button', 'aria-label': V.on ? 'Voice controls' : 'Join voice chat', disabled: V.starting ? '' : null,
@@ -9414,7 +9434,7 @@ body.tpmode #namechip{display:none!important}
   if (!('sheriff' in L.cfg)) L.cfg.sheriff = true;
   if (!Array.isArray(L.cfg.modes) || !L.cfg.modes.length) L.cfg.modes = ['mix'];
   /* ---------- friends on their own phones (Play on this phone + join with a code) ---------- */
-  var PL = { code: L && L.plCode || null, guests: [], sent: {} }, plRefresh = function () {}, PG = null;
+  var PL = { code: L && L.plCode || null, guests: [], sent: {}, ban: '' }, plRefresh = function () {}, PG = null;
   try { PG = JSON.parse(load('uc.pg') || 'null'); } catch (e) { PG = null; }
   function plClose() { send({ t: 'plclose' }); PL.code = null; PL.guests = []; PL.sent = {}; if (L) { L.plCode = null; L.roster.forEach(function (r) { delete r.ph; }); if (L.players) L.players.forEach(function (p) { delete p.ph; }); } store('uc.solo', JSON.stringify(L)); plRefresh(); }
   function plUniq(nm) { var k = 2, base = nm.slice(0, 12), t = nm; while (L.roster.some(function (r) { return normW(r.name) === normW(t); })) t = base + ' ' + (k++); return t; }
@@ -9422,20 +9442,35 @@ body.tpmode #namechip{display:none!important}
     PL.code = m.code; L.plCode = m.code; PL.guests = m.guests || []; PL.sent = {};
     PL.guests.forEach(function (g) { if (!L.roster.some(function (r) { return r.ph === g.id; })) L.roster.push({ name: plUniq(g.name), score: 0, ph: g.id }); });
     if (L.step === 'roster') for (var q = L.roster.length - 1; q >= 0; q--) if (L.roster[q].ph && !PL.guests.some(function (g) { return g.id === L.roster[q].ph; })) L.roster.splice(q, 1);
-    store('uc.solo', JSON.stringify(L)); plRefresh(); plSync();
+    store('uc.solo', JSON.stringify(L)); plRefresh(); plSync(); paintChat(); syncVoice();
   }
   function plCard(g) { // what one friend's phone is allowed to see
     var P = L.players, p = P && P.filter(function (q) { return q.ph === g.id; })[0];
     if (!p || { roster: 1, spin: 1 }[L.step]) return { s: 'wait', n: g.name };
     var over = L.step === 'over', out = !p.alive;
     var note = p.role === 'white' ? (L.cfg.hint && L.pair && L.pair.cat ? 'Mr. White · hint: ' + L.pair.cat : 'You are Mr. White — listen and bluff') : p.role === 'joker' ? 'Joker: get yourself voted out to win!' : p.sheriff ? '🤠 You are the SHERIFF: 1 bullet. Shoot an impostor = they are out. Anyone else = YOU are out' : 'Give one subtle clue on your turn';
-    return { s: 'card', n: p.name, word: p.role === 'white' ? '' : p.word, note: note, alive: p.alive, role: out || over ? p.role : null, over: over, win: over ? L.winner : null };
+    return { s: 'card', n: p.name, word: p.role === 'white' ? '' : p.word, note: note, alive: p.alive, role: out || over ? p.role : null, over: over, win: over ? L.winner : null, pub: plPub() };
   }
+  function plRoundKey() { return String(L.players.filter(function (q) { return !q.alive; }).length); }
+  function plTurn() { // next alive player (clockwise from the starter) who has no clue yet this round
+    var got = (L.clues || {})[plRoundKey()] || [], P = L.players;
+    var o = seatOrder().filter(function (i) { return P[i].alive; });
+    for (var k = 0; k < o.length; k++) if (!got.some(function (c) { return c.n === P[o[k]].name; })) return P[o[k]].name;
+    return null;
+  }
+  function plPub() { // what every friend may see: seats, who is out, whose turn, the clues said so far
+    var P = L.players, rounds = [], keys = Object.keys(L.clues || {}).sort(function (a, b) { return a - b; });
+    keys.forEach(function (k) { if (L.clues[k].length) rounds.push({ r: +k + 1, c: L.clues[k].map(function (c) { return { n: c.n, w: c.w }; }) }); });
+    var over = L.step === 'over';
+    return { seats: seatOrder().map(function (i) { return { n: P[i].name, alive: P[i].alive, role: !P[i].alive || over ? P[i].role : null }; }), turn: over ? null : plTurn(), rounds: rounds, step: L.step, now: plRoundKey() };
+  }
+  function plBan() { return L && L.pair && L.players && !{ roster: 1, spin: 1, over: 1 }[L.step] ? [L.pair.civilian, L.pair.undercover].filter(Boolean) : []; }
   function plSync() {
     if (!L || !PL.code || !open) return;
     var cards = {}, any = false;
     PL.guests.forEach(function (g) { var c = plCard(g), j = JSON.stringify(c); if (PL.sent[g.id] !== j) { PL.sent[g.id] = j; cards[g.id] = c; any = true; } });
-    if (any) send({ t: 'plsend', cards: cards });
+    var ban = plBan(), bj = JSON.stringify(ban);
+    if (any || PL.ban !== bj) { PL.ban = bj; send({ t: 'plsend', cards: cards, ban: ban }); }
   }
   function saveSolo() { store('uc.solo', JSON.stringify(L)); plSync(); }
   var mode = PG ? 'plguest' : (session || /[?&]c=/.test(location.search)) ? 'online' : (L.step !== 'roster' ? 'solo' : 'hub');
@@ -9517,7 +9552,7 @@ body.tpmode #namechip{display:none!important}
     // random first player each round (not the same person as last round); everything else follows the seats clockwise
     var starters = L.players.map(function (_, i) { return i; }).filter(function (i) { return L.players[i].name !== prevStarter; });
     L.starter = starters.length ? starters[rnd(starters.length)] : rnd(L.players.length);
-    L.last = null; L.winner = null; L.gain = null; L.scored = false; L.undo = null; L.wtries = {}; L.wmid = null; L.step = 'spin';
+    L.last = null; L.winner = null; L.gain = null; L.scored = false; L.undo = null; L.wtries = {}; L.wmid = null; L.clues = {}; L.step = 'spin';
   }
   // Shuffle roles over the seats so impostors don't sit next to each other (when possible), and people who
   // were impostors last game get a much smaller chance of being one again.
@@ -9636,7 +9671,7 @@ body.tpmode #namechip{display:none!important}
 
   /* A friend who joined a phone game with the code: they only see their own secret card. */
   screens.plguest = function () {
-    var root = h('div'), peeking = false, lastKey = '';
+    var root = h('div'), peeking = false, lastKey = '', open0 = false;
     function paint() {
       var c = PG && PG.c;
       if (!c || c.s === 'wait') {
@@ -9644,8 +9679,8 @@ body.tpmode #namechip{display:none!important}
         return fill(root, h('h1', null, 'You are in'), h('p', { class: 'sub' }, 'Playing as ' + (PG ? PG.name : '')),
           h('div', { class: 'card center plwait' }, h('div', { class: 'plspin', 'aria-hidden': 'true' }, '📱'), h('h2', null, 'Waiting for the host to start the round…'), h('p', { class: 'mute small' }, 'Your secret word will appear here. Keep this screen open.')));
       }
-      var key = c.word + '|' + c.alive + '|' + c.over;
-      if (key === lastKey && root.firstChild) return; lastKey = key; peeking = false;
+      var key = c.word + '|' + c.alive + '|' + c.over + '|' + JSON.stringify(c.pub || '');
+      if (key === lastKey && root.firstChild) return; lastKey = key; peeking = open0 && peeking;
       var w = c.word || 'No word', size = w.length > 12 ? 24 : w.length > 8 ? 30 : 36;
       var status = h('span', { class: 'pill' }, 'Shutter closed');
       var stage = h('div', { class: 'stage' }, h('div', { class: 's-lbl' }, 'SECRET ASSIGNMENT'), h('div', { class: 's-word', style: 'font-size:' + size + 'px' }, w), h('div', { class: 's-note' }, c.note),
@@ -9659,8 +9694,12 @@ body.tpmode #namechip{display:none!important}
       hold.addEventListener('contextmenu', function (e) { e.preventDefault(); });
       var banner = c.over ? h('div', { class: 'card center' }, h('h2', null, c.win === 'civilians' ? '🎉 Civilians win!' : c.win === 'impostors' ? '🕵️ The impostors win!' : c.win === 'white' ? '⚪ Mr. White wins!' : c.win === 'joker' ? '🃏 The Joker wins!' : 'Round over'), h('p', { class: 'mute small' }, 'You were ' + roleLabel(c.role) + '. Wait for the host to start the next round.'))
         : !c.alive ? h('div', { class: 'card center' }, h('h2', null, 'You are out'), h('p', { class: 'mute small' }, 'You were ' + roleLabel(c.role) + '. Watch the rest of the game!')) : null;
-      fill(root, h('div', { class: 'row', style: 'justify-content:space-between' }, h('h1', null, c.n + '\'s word'), status), banner, stage, h('div', { class: 'gap' }), c.alive && !c.over ? hold : null,
-        h('p', { class: 'mute small center' }, 'The host phone runs voting and kicks. This is only your secret word.'));
+      var pub = c.pub, live = pub && h('div', { class: 'card tight plpub' },
+        h('h2', null, pub.turn ? 'Turn: ' + pub.turn : 'Everyone has spoken'),
+        h('div', { class: 'plseats' }, pub.seats.map(function (q) { return h('span', { class: 'plseat' + (q.alive ? '' : ' out') + (q.n === pub.turn ? ' turn' : '') }, q.n + (q.alive ? '' : ' · out' + (q.role ? ' (' + roleLabel(q.role) + ')' : ''))); })),
+        pub.rounds.length ? pub.rounds.map(function (r) { return h('div', { class: 'plround' }, h('b', null, 'Round ' + r.r), h('div', { class: 'clist' }, r.c.map(function (x) { return h('span', { class: 'cchip' }, h('b', null, x.n), ': ' + x.w); }))); }) : h('p', { class: 'mute small' }, 'Clues will show here as people say them.'));
+      fill(root, h('div', { class: 'row', style: 'justify-content:space-between' }, h('h1', null, c.n + '\'s word'), status), banner, stage, h('div', { class: 'gap' }), c.alive && !c.over ? hold : null, live,
+        h('p', { class: 'mute small center' }, 'The host phone runs voting and kicks. Use 💬 to chat and the mic to talk.'));
     }
     return { root: root, update: paint };
   };
@@ -9711,7 +9750,7 @@ body.tpmode #namechip{display:none!important}
               h('div', { class: 'row', style: 'justify-content:center;gap:8px' },
                 h('button', { class: 'btn small', type: 'button', onclick: function () { var t = location.origin; if (navigator.share) navigator.share({ text: 'Join my Undercover game: code ' + PL.code, url: t }).catch(function () {}); else { try { navigator.clipboard.writeText(PL.code); } catch (e) {} toast('Code copied'); } } }, 'Share code'),
                 h('button', { class: 'btn small danger', type: 'button', onclick: function () { if (!n || confirm('Close phone joining? Friends on their phones will be disconnected.')) { plClose(); } } }, 'Stop')))
-          : h('button', { class: 'btn plopen', type: 'button', onclick: function () { send({ t: 'plnew', code: L.plCode || '' }); toast('Getting a code…'); } }, '📱 Let friends join from their own phones'));
+          : h('button', { class: 'btn plopen', type: 'button', onclick: function () { send({ t: 'plnew', code: L.plCode || '', name: load('uc.name') || 'Host' }); toast('Getting a code…'); } }, '📱 Let friends join from their own phones'));
       }
       plRefresh = function () { plPaint(); paint(); refresh(); };
       function taken(nm, except) { return R.some(function (r, i) { return i !== except && normW(r.name) === normW(nm); }); }
@@ -9878,6 +9917,20 @@ body.tpmode #namechip{display:none!important}
         var ids = picked(); btn.disabled = !ids.length;
         fill(btn, ids.length ? 'Kick out ' + ids.map(function (i) { return P[i].name; }).join(' & ') + ' (' + ids.length + ') →' : 'Select suspect(s) to kick');
       }
+      // type what each player said, so friends on their own phones can follow along
+      function clueBox() {
+        var box = h('div', { class: 'card tight cluebox' }), inp = h('input', { type: 'text', maxlength: 24, placeholder: 'What did they say?', autocomplete: 'off', enterkeyhint: 'send' });
+        function paintClue() {
+          var key = plRoundKey(); L.clues = L.clues || {}; var got = L.clues[key] = L.clues[key] || [], turn = plTurn();
+          fill(box, h('h2', null, 'Clues this round'),
+            got.length ? h('div', { class: 'clist' }, got.map(function (c, k) { return h('button', { class: 'cchip', type: 'button', 'aria-label': 'Remove ' + c.n + "'s clue", onclick: function () { got.splice(k, 1); saveSolo(); paintClue(); } }, h('b', null, c.n), ': ' + c.w + ' ✕'); })) : h('p', { class: 'mute small' }, 'Type each clue as it is said. Friends on their phones see it live.'),
+            turn ? h('div', { class: 'cturn' }, h('span', null, 'Turn: ', h('b', null, turn)), h('div', { class: 'addrow' }, inp, h('button', { class: 'btn yellow', type: 'button', onclick: add }, 'Add'), h('button', { class: 'btn small', type: 'button', onclick: function () { inp.value = '—'; add(); } }, 'Skip')))
+              : h('p', { class: 'mute small' }, 'Everyone has spoken. Discuss and vote!'));
+        }
+        function add() { var v = inp.value.trim().slice(0, 24); if (!v) return toast('Type the clue first'); var t = plTurn(); if (!t) return; var k = plRoundKey(); L.clues[k].push({ n: t, w: v }); inp.value = ''; saveSolo(); paintClue(); var again = box.querySelector('input'); if (again) again.focus(); }
+        inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') add(); });
+        paintClue(); return box;
+      }
       var speak = 0;
       var grid = h('div', { class: 'suspects' }, order.map(function (i) {
         var p = P[i];
@@ -9975,6 +10028,7 @@ body.tpmode #namechip{display:none!important}
         h('div', { class: 'row', style: 'justify-content:space-between' }, h('h1', null, 'Clues & vote'), h('span', { class: 'pill', style: 'flex:none' }, alive.length + ' ALIVE')),
         tickerStrip('BOL BHAI ★ SHAK MAT KAR ★ SOCH KE KICK KAR'),
         h('div', { class: 'card tight', style: 'background:var(--yellow-l)' }, h('h2', null, 'Speaking order (one clue each)'), orderChips(order, order.indexOf(firstAlive), { flat: true, out: true })),
+        PL.code ? clueBox() : null,
         h('h2', null, 'Tap one or more suspects to kick out'),
         grid,
         h('button', { class: 'link', type: 'button', onclick: forgot }, 'Forgot your word? Check it'),

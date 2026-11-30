@@ -2973,27 +2973,59 @@ function plJoin(ws, m) { // returns true when the code belongs to a phone link
   g.ws = ws; ws.pl = { code, id: g.id }; pl.touched = Date.now();
   send(ws, { t: 'plj', code, id: g.id, name: g.name });
   if (g.last) send(ws, { t: 'plc', c: g.last });
-  plTellHost(pl);
+  send(ws, { t: 'plchats', list: pl.chat || [] });
+  plTellHost(pl); plPushV(pl);
   return true;
 }
 function plLeave(ws, gone) {
   const x = ws.pl; if (!x) return; ws.pl = null;
   const pl = PLINK.get(x.code), g = pl && pl.guests.get(x.id);
   if (!g) return;
-  if (gone) pl.guests.delete(x.id); else g.ws = null;
-  plTellHost(pl);
+  g.voice = false; if (gone) pl.guests.delete(x.id); else g.ws = null;
+  plTellHost(pl); plPushV(pl);
+}
+
+// voice + chat for a phone link (host phone is member 'H', friends use their own id)
+function plMembers(pl) { return [{ id: 'H', name: pl.hostName || 'Host', ws: pl.host, voice: !!pl.hostVoice }, ...[...pl.guests.values()].map((g) => ({ id: g.id, name: g.name, ws: g.ws, voice: !!g.voice }))]; }
+function plPushV(pl) {
+  const ms = plMembers(pl), voice = ms.filter((x) => x.voice).map((x) => x.id), players = ms.map((x) => ({ id: x.id, name: x.name }));
+  for (const x of ms) if (x.ws && x.ws.readyState === 1) send(x.ws, { t: 'plv', voice, players, me: x.id });
+}
+function plOf(ws) { return ws.pl ? PLINK.get(ws.pl.code) : ws.plHost ? PLINK.get(ws.plHost) : null; }
+function plWho(ws, pl) { return ws.pl ? pl.guests.get(ws.pl.id) : pl.host === ws ? 'H' : null; }
+function plVoice(ws, m) {
+  const pl = plOf(ws); if (!pl) return;
+  const who = plWho(ws, pl); if (!who) return;
+  const me = who === 'H' ? { id: 'H' } : who;
+  if (m.t === 'vjoin') { if (plMembers(pl).filter((x) => x.voice).length >= 6) return errTo(ws, 'Voice is full (6 people)'); if (me.id === 'H') pl.hostVoice = true; else who.voice = true; return plPushV(pl); }
+  if (m.t === 'vleave') { if (me.id === 'H') pl.hostVoice = false; else who.voice = false; return plPushV(pl); }
+  if (m.t === 'vsig') { const q = plMembers(pl).find((x) => x.id === String(m.to)); if (q && q.ws && q.ws.readyState === 1 && q.voice) send(q.ws, { t: 'vsig', from: me.id, d: m.d }); }
+}
+function plChat(ws, m) {
+  const pl = plOf(ws); if (!pl) return;
+  const who = plWho(ws, pl); if (!who) return;
+  const id = who === 'H' ? 'H' : who.id, name = who === 'H' ? (pl.hostName || 'Host') : who.name, now = Date.now();
+  const slot = who === 'H' ? pl : who;
+  if ((slot.lastChat || 0) + 1500 > now) return errTo(ws, '🐢 Slow down a little');
+  const text = clean(m.text, 120); if (!text) return;
+  if ((pl.ban || []).some((w) => mentions(text, w))) return errTo(ws, '🤫 No secret words in chat!');
+  slot.lastChat = now;
+  const msg = { id, name, text, at: now };
+  pl.chat = (pl.chat || []).concat(msg).slice(-40);
+  for (const x of plMembers(pl)) if (x.ws && x.ws.readyState === 1) send(x.ws, { t: 'chat', m: msg });
 }
 function plHandle(ws, m) {
   if (m.t === 'plnew') {
     let pl = m.code ? PLINK.get(clean(m.code, 4).toUpperCase()) : null;
     if (pl && pl.host && pl.host !== ws && pl.host.readyState === 1 && pl.hostCid !== ws.cid) pl = null; // someone else's game
     if (!pl) { pl = { code: plCode(), host: ws, hostCid: ws.cid, guests: new Map(), touched: Date.now() }; PLINK.set(pl.code, pl); }
-    pl.host = ws; pl.hostCid = ws.cid; ws.plHost = pl.code; pl.touched = Date.now();
-    return plTellHost(pl);
+    pl.host = ws; pl.hostCid = ws.cid; ws.plHost = pl.code; pl.touched = Date.now(); pl.hostName = clean(m.name, 14) || pl.hostName || 'Host';
+    plTellHost(pl); return plPushV(pl);
   }
   if (m.t === 'plsend') { // host -> each friend's own card
     const pl = PLINK.get(ws.plHost); if (!pl || pl.host !== ws || !m.cards || typeof m.cards !== 'object') return;
     pl.touched = Date.now();
+    if (Array.isArray(m.ban)) pl.ban = m.ban.slice(0, 6).map((w) => clean(w, 30)).filter(Boolean);
     for (const id of Object.keys(m.cards).slice(0, 20)) {
       const g = pl.guests.get(id), c = m.cards[id];
       if (!g || !c || typeof c !== 'object' || JSON.stringify(c).length > 1500) continue;
@@ -3001,13 +3033,15 @@ function plHandle(ws, m) {
     }
     return;
   }
-  if (m.t === 'plkick') { const pl = PLINK.get(ws.plHost); const g = pl && pl.host === ws && pl.guests.get(String(m.id)); if (g) { if (g.ws) send(g.ws, { t: 'plend', why: 'The host removed you' }); if (g.ws) g.ws.pl = null; pl.guests.delete(g.id); plTellHost(pl); } return; }
+  if (m.t === 'plkick') { const pl = PLINK.get(ws.plHost); const g = pl && pl.host === ws && pl.guests.get(String(m.id)); if (g) { if (g.ws) send(g.ws, { t: 'plend', why: 'The host removed you' }); if (g.ws) g.ws.pl = null; pl.guests.delete(g.id); plTellHost(pl); plPushV(pl); } return; }
   if (m.t === 'plclose') { const pl = PLINK.get(ws.plHost); if (pl && pl.host === ws) { for (const g of pl.guests.values()) if (g.ws) { send(g.ws, { t: 'plend', why: 'The host closed the game' }); g.ws.pl = null; } PLINK.delete(pl.code); } ws.plHost = null; return; }
   if (m.t === 'plleave') return plLeave(ws, true);
 }
 setInterval(() => { const now = Date.now(); for (const [c, pl] of PLINK) if (now - pl.touched > 6 * 3600000) PLINK.delete(c); }, 600000);
 function handle(ws, m) {
   if (!m || typeof m.t !== 'string') return;
+  if ((ws.pl || ws.plHost) && (m.t === 'vjoin' || m.t === 'vleave' || m.t === 'vsig')) return plVoice(ws, m);
+  if ((ws.pl || ws.plHost) && m.t === 'chat') return plChat(ws, m);
   if (m.t.startsWith('pl') && m.t.length <= 7) { plHandle(ws, m); if (m.t === 'plnew' || m.t === 'plsend' || m.t === 'plkick' || m.t === 'plclose' || m.t === 'plleave') return; }
   // ---- before joining a room
   if (m.t === 'create') {
