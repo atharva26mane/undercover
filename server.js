@@ -268,7 +268,7 @@ const server = http.createServer((req, res) => {
   const url = (req.url || '/').split('?')[0];
   res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer'); res.setHeader('Strict-Transport-Security', 'max-age=15552000');
-  res.setHeader('Permissions-Policy', 'geolocation=(), payment=(), usb=()');
+  res.setHeader('Permissions-Policy', 'geolocation=(), payment=(), usb=(), microphone=(self)');
   res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'");
   if (isBlocked(cookieCid(req), ipOf(req))) return;
   if (url === '/tpqr') { const b = process.env.TP_QR_B64; if (!b) { res.writeHead(404); return res.end(); } res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' }); return res.end(Buffer.from(b, 'base64')); } // blocked: the page just never loads (no answer, no error)

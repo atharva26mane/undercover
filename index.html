@@ -8772,7 +8772,11 @@ body.tpmode #namechip{display:none!important}
       V.stream = s; V.on = true; setMic(false); watchLevel('me', s);
       V.joinAt = Date.now(); send({ t: 'vjoin' }); buzz(30);
       V.open = true; vOpenTimer(); toast('You joined voice. Tap the mic to talk'); paintVoice();
-    }, function () { V.starting = false; paintVoice(); toast('Microphone is blocked. Allow it in your browser settings'); });
+    }, function (err) {
+      V.starting = false; paintVoice();
+      var n = err && err.name;
+      toast(n === 'NotFoundError' ? 'No microphone found on this phone' : n === 'NotReadableError' ? 'Another app is using the microphone. Close it and try again' : window.isSecureContext === false ? 'Voice needs the https link of the site' : 'Mic is blocked. Tap the lock icon next to the address, then Permissions, then allow Microphone. In the app: Settings > Apps > this app > Permissions > Microphone');
+    });
   }
   function voiceStop(tell) {
     Object.keys(V.peers).forEach(dropPeer);
