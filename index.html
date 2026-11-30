@@ -6650,6 +6650,7 @@ body.tpmode #namechip{display:none!important}
 .plseat{border:2px solid var(--ink);border-radius:999px;padding:4px 10px;font:800 12px 'Nunito',system-ui,sans-serif;background:#fff;color:var(--ink)}
 .plseat.turn{background:var(--yellow);box-shadow:0 0 0 3px var(--violet)}.plseat.out{opacity:.5;text-decoration:line-through}
 .plround{margin-top:6px}
+.mineturn{border-color:var(--violet);box-shadow:0 0 0 3px var(--yellow)}
 </style>
 <div id="net">Reconnecting…</div>
 <div id="wrap"><header id="hdr"></header><main id="app"></main></div>
@@ -6795,6 +6796,7 @@ body.tpmode #namechip{display:none!important}
   function onMsg(m) {
     if (m.t === 'joined') { session = { id: m.id, token: m.token, code: m.code }; store('uc.session', JSON.stringify(session)); store('uc.last', m.code); hideWait(); setTimeout(sendProfilePhoto, 900); vapidKey = m.vapid || null; if (load('uc.push') === 'on') enablePush(false); setTimeout(function () { send({ t: 'vis', hidden: document.visibilityState === 'hidden' }); }, 300); }
     else if (m.t === 'plg') { if (L) plOnGuests(m); }
+    else if (m.t === 'plclue') { if (L) plGotClue(m); }
     else if (m.t === 'plv') { PSV.voice = m.voice || []; PSV.players = m.players || []; PCS.players = PSV.players; PCS.voice = PSV.voice; syncVoice(); paintChat(); }
     else if (m.t === 'plchats') { chatList = (m.list || []).slice(); paintChat(); }
     else if (m.t === 'plj') { PG = { code: m.code, id: m.id, name: m.name, c: null }; store('uc.pg', JSON.stringify(PG)); mode = 'plguest'; hideWait(); render(); }
@@ -9468,6 +9470,14 @@ body.tpmode #namechip{display:none!important}
     var over = L.step === 'over';
     return { seats: seatOrder().map(function (i) { return { n: P[i].name, alive: P[i].alive, role: !P[i].alive || over ? P[i].role : null }; }), turn: over ? null : plTurn(), rounds: rounds, step: L.step, now: plRoundKey() };
   }
+  var plClueRepaint = null;
+  function plGotClue(m) { // a friend typed their own clue on their phone
+    var P = L.players, p = P && P.filter(function (q) { return q.ph === m.id; })[0];
+    if (!p || L.step !== 'play' || !p.alive || plTurn() !== p.name) return; // not their turn
+    var w = String(m.w || '').trim().slice(0, 24); if (!w) return;
+    L.clues = L.clues || {}; var k = plRoundKey(); (L.clues[k] = L.clues[k] || []).push({ n: p.name, w: w });
+    saveSolo(); if (plClueRepaint) plClueRepaint(); buzz(30); toast(p.name + ' said: ' + w);
+  }
   function plBan() { return L && L.pair && L.players && !{ roster: 1, spin: 1, over: 1 }[L.step] ? [L.pair.civilian, L.pair.undercover].filter(Boolean) : []; }
   function plSync() {
     if (!L || !PL.code || !open) return;
@@ -9698,11 +9708,18 @@ body.tpmode #namechip{display:none!important}
       hold.addEventListener('contextmenu', function (e) { e.preventDefault(); });
       var banner = c.over ? h('div', { class: 'card center' }, h('h2', null, c.win === 'civilians' ? '🎉 Civilians win!' : c.win === 'impostors' ? '🕵️ The impostors win!' : c.win === 'white' ? '⚪ Mr. White wins!' : c.win === 'joker' ? '🃏 The Joker wins!' : 'Round over'), h('p', { class: 'mute small' }, 'You were ' + roleLabel(c.role) + '. Wait for the host to start the next round.'))
         : !c.alive ? h('div', { class: 'card center' }, h('h2', null, 'You are out'), h('p', { class: 'mute small' }, 'You were ' + roleLabel(c.role) + '. Watch the rest of the game!')) : null;
+      var mineBox = null;
+      if (c.pub && c.alive && !c.over && c.pub.turn === c.n) {
+        var ci = h('input', { type: 'text', maxlength: 24, placeholder: 'Type your clue…', autocomplete: 'off', enterkeyhint: 'send' });
+        var sendClue = function () { var v = ci.value.trim(); if (!v) return toast('Type your clue first'); send({ t: 'plclue', w: v }); ci.value = ''; ci.blur(); };
+        ci.addEventListener('keydown', function (e) { if (e.key === 'Enter') sendClue(); });
+        mineBox = h('div', { class: 'card tight cluebox mineturn' }, h('h2', null, "It's your turn!"), h('p', { class: 'mute small' }, 'Say your clue out loud, then type it here so everyone sees it.'), h('div', { class: 'addrow' }, ci, h('button', { class: 'btn yellow', type: 'button', onclick: sendClue }, 'Send')));
+      }
       var pub = c.pub, live = pub && h('div', { class: 'card tight plpub' },
         h('h2', null, pub.turn ? 'Turn: ' + pub.turn : 'Everyone has spoken'),
         h('div', { class: 'plseats' }, pub.seats.map(function (q) { return h('span', { class: 'plseat' + (q.alive ? '' : ' out') + (q.n === pub.turn ? ' turn' : '') }, q.n + (q.alive ? '' : ' · out' + (q.role ? ' (' + roleLabel(q.role) + ')' : ''))); })),
         pub.rounds.length ? pub.rounds.map(function (r) { return h('div', { class: 'plround' }, h('b', null, 'Round ' + r.r), h('div', { class: 'clist' }, r.c.map(function (x) { return h('span', { class: 'cchip' }, h('b', null, x.n), ': ' + x.w); }))); }) : h('p', { class: 'mute small' }, 'Clues will show here as people say them.'));
-      fill(root, h('div', { class: 'row', style: 'justify-content:space-between' }, h('h1', null, c.n + '\'s word'), status), banner, stage, h('div', { class: 'gap' }), c.alive && !c.over ? hold : null, live,
+      fill(root, h('div', { class: 'row', style: 'justify-content:space-between' }, h('h1', null, c.n + '\'s word'), status), banner, stage, h('div', { class: 'gap' }), c.alive && !c.over ? hold : null, mineBox, live,
         h('p', { class: 'mute small center' }, 'The host phone runs voting and kicks. Use 💬 to chat and the mic to talk.'));
     }
     return { root: root, update: paint };
@@ -9922,17 +9939,20 @@ body.tpmode #namechip{display:none!important}
         fill(btn, ids.length ? 'Kick out ' + ids.map(function (i) { return P[i].name; }).join(' & ') + ' (' + ids.length + ') →' : 'Select suspect(s) to kick');
       }
       // type what each player said, so friends on their own phones can follow along
+      function friendTurn(n) { var p = L.players.filter(function (q) { return q.name === n; })[0]; return !!(p && p.ph); }
       function clueBox() {
         var box = h('div', { class: 'card tight cluebox' }), inp = h('input', { type: 'text', maxlength: 24, placeholder: 'What did they say?', autocomplete: 'off', enterkeyhint: 'send' });
         function paintClue() {
           var key = plRoundKey(); L.clues = L.clues || {}; var got = L.clues[key] = L.clues[key] || [], turn = plTurn();
           fill(box, h('h2', null, 'Clues this round'),
             got.length ? h('div', { class: 'clist' }, got.map(function (c, k) { return h('button', { class: 'cchip', type: 'button', 'aria-label': 'Remove ' + c.n + "'s clue", onclick: function () { got.splice(k, 1); saveSolo(); paintClue(); } }, h('b', null, c.n), ': ' + c.w + ' ✕'); })) : h('p', { class: 'mute small' }, 'Type each clue as it is said. Friends on their phones see it live.'),
-            turn ? h('div', { class: 'cturn' }, h('span', null, 'Turn: ', h('b', null, turn)), h('div', { class: 'addrow' }, inp, h('button', { class: 'btn yellow', type: 'button', onclick: add }, 'Add'), h('button', { class: 'btn small', type: 'button', onclick: function () { inp.value = '—'; add(); } }, 'Skip')))
+            turn && friendTurn(turn) ? h('div', { class: 'cturn' }, h('span', null, 'Turn: ', h('b', null, turn), ' 📱'), h('p', { class: 'mute small' }, 'Waiting for ' + turn + ' to type their clue on their own phone…'), h('button', { class: 'btn small', type: 'button', onclick: function () { inp.value = '—'; add(); } }, 'Skip ' + turn))
+            : turn ? h('div', { class: 'cturn' }, h('span', null, 'Turn: ', h('b', null, turn)), h('div', { class: 'addrow' }, inp, h('button', { class: 'btn yellow', type: 'button', onclick: add }, 'Add'), h('button', { class: 'btn small', type: 'button', onclick: function () { inp.value = '—'; add(); } }, 'Skip')))
               : h('p', { class: 'mute small' }, 'Everyone has spoken. Discuss and vote!'));
         }
         function add() { var v = inp.value.trim().slice(0, 24); if (!v) return toast('Type the clue first'); var t = plTurn(); if (!t) return; var k = plRoundKey(); L.clues[k].push({ n: t, w: v }); inp.value = ''; saveSolo(); paintClue(); var again = box.querySelector('input'); if (again) again.focus(); }
         inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') add(); });
+        plClueRepaint = function () { if (box.isConnected) paintClue(); else plClueRepaint = null; };
         paintClue(); return box;
       }
       var speak = 0;

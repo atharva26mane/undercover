@@ -3033,6 +3033,13 @@ function plHandle(ws, m) {
     }
     return;
   }
+  if (m.t === 'plclue') { // a friend types their own clue; only the host phone decides if it is their turn
+    const pl = plOf(ws), g = pl && ws.pl && pl.guests.get(ws.pl.id); if (!g || !pl.host || pl.host.readyState !== 1) return;
+    const w = clean(m.w, 24); if (!w) return;
+    if ((g.lastClue || 0) + 1200 > Date.now()) return errTo(ws, '🐢 Slow down a little');
+    if ((pl.ban || []).some((x) => mentions(w, x))) return errTo(ws, '🤫 You cannot say the secret word!');
+    g.lastClue = Date.now(); send(pl.host, { t: 'plclue', id: g.id, w }); return;
+  }
   if (m.t === 'plkick') { const pl = PLINK.get(ws.plHost); const g = pl && pl.host === ws && pl.guests.get(String(m.id)); if (g) { if (g.ws) send(g.ws, { t: 'plend', why: 'The host removed you' }); if (g.ws) g.ws.pl = null; pl.guests.delete(g.id); plTellHost(pl); plPushV(pl); } return; }
   if (m.t === 'plclose') { const pl = PLINK.get(ws.plHost); if (pl && pl.host === ws) { for (const g of pl.guests.values()) if (g.ws) { send(g.ws, { t: 'plend', why: 'The host closed the game' }); g.ws.pl = null; } PLINK.delete(pl.code); } ws.plHost = null; return; }
   if (m.t === 'plleave') return plLeave(ws, true);
@@ -3042,7 +3049,7 @@ function handle(ws, m) {
   if (!m || typeof m.t !== 'string') return;
   if ((ws.pl || ws.plHost) && (m.t === 'vjoin' || m.t === 'vleave' || m.t === 'vsig')) return plVoice(ws, m);
   if ((ws.pl || ws.plHost) && m.t === 'chat') return plChat(ws, m);
-  if (m.t.startsWith('pl') && m.t.length <= 7) { plHandle(ws, m); if (m.t === 'plnew' || m.t === 'plsend' || m.t === 'plkick' || m.t === 'plclose' || m.t === 'plleave') return; }
+  if (m.t.startsWith('pl') && m.t.length <= 7) { plHandle(ws, m); if (m.t === 'plnew' || m.t === 'plsend' || m.t === 'plclue' || m.t === 'plkick' || m.t === 'plclose' || m.t === 'plleave') return; }
   // ---- before joining a room
   if (m.t === 'create') {
     const name = clean(m.name, 14);
