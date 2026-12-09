@@ -374,7 +374,9 @@ function cleanModes(list) {
 function pickPair(state, rand, modes) {
   modes = cleanModes(modes);
   const mix = modes[0] === 'mix';
-  const all = PAIRS.map((_, i) => i).filter((i) => mix || PAIRS[i][4].split(' ').some((x) => modes.includes(x)));
+  let all = PAIRS.map((_, i) => i).filter((i) => mix || PAIRS[i][4].split(' ').some((x) => modes.includes(x)));
+  const notDone = all.filter((i) => !DONE.has(KEYS[i]));
+  if (notDone.length) all = notDone;
   // groups: in Mix, memes and everyday words alternate about half/half; in chosen modes it's one group
   const groupOf = (i) => (mix ? (PAIRS[i][2] === 'meme' ? 'm' : 'n') : 'g');
   for (const g of new Set(all.map(groupOf))) { // a whole group used up -> that group starts over
@@ -399,6 +401,12 @@ function drawPair(room) {
   const [a, b, , cat] = pickPair(room.words, (n) => crypto.randomInt(n), room.settings.modes);
   return Math.random() < 0.5 ? { civilian: a, undercover: b, cat } : { civilian: b, undercover: a, cat };
 }
+// Words the group marked "already played": never picked again (kept in the database)
+const DONE = new Set();
+let doneT = null;
+function doneSave() { clearTimeout(doneT); doneT = setTimeout(() => { if (DB) q('INSERT INTO kv (k, v) VALUES ($1, $2) ON CONFLICT (k) DO UPDATE SET v = $2', ['uc.done', JSON.stringify([...DONE])]).catch(() => {}); }, 800); }
+function doneAdd(keys) { let n = 0; for (const k of keys) if (typeof k === 'string' && KEYSET.has(k) && !DONE.has(k)) { DONE.add(k); n++; } if (n) doneSave(); return n; }
+setTimeout(() => { if (DB) q('SELECT v FROM kv WHERE k = $1', ['uc.done']).then((r) => { if (r[0]) JSON.parse(r[0].v).forEach((k) => KEYSET.has(k) && DONE.add(k)); }).catch(() => {}); }, 600).unref();
 // One shared "already played" memory for the whole hub, saved in the database so restarts and new hosts keep it
 const SHARED = { used: new Set(), recent: [] };
 let sharedT = null;
@@ -3047,6 +3055,11 @@ function plHandle(ws, m) {
 setInterval(() => { const now = Date.now(); for (const [c, pl] of PLINK) if (now - pl.touched > 6 * 3600000) PLINK.delete(c); }, 600000);
 function handle(ws, m) {
   if (!m || typeof m.t !== 'string') return;
+  if (m.t === 'wdone') { // a phone marks words as already played (one-phone games send it here)
+    if (!Array.isArray(m.keys)) return;
+    if (doneAdd(m.keys.slice(0, 3000))) { const msg = { t: 'wdone', keys: [...DONE] }; for (const c of wss.clients) if (c.readyState === 1) send(c, msg); }
+    return;
+  }
   if ((ws.pl || ws.plHost) && (m.t === 'vjoin' || m.t === 'vleave' || m.t === 'vsig')) return plVoice(ws, m);
   if ((ws.pl || ws.plHost) && m.t === 'chat') return plChat(ws, m);
   if (m.t.startsWith('pl') && m.t.length <= 7) { plHandle(ws, m); if (m.t === 'plnew' || m.t === 'plsend' || m.t === 'plclue' || m.t === 'plkick' || m.t === 'plclose' || m.t === 'plleave') return; }
@@ -3283,10 +3296,12 @@ function handle(ws, m) {
     }
     case 'restart': { // host: scrap this round, new word + new roles, nobody scores
       if (!hostOnly() || !['describe', 'vote', 'whiteguess', 'elim'].includes(room.phase)) return;
+      const wasDone = !!m.done && room.pair && KEYSET.has(pairKey(room.pair.civilian, room.pair.undercover));
+      if (wasDone && doneAdd([pairKey(room.pair.civilian, room.pair.undercover)])) { const msg = { t: 'wdone', keys: [...DONE] }; for (const c of wss.clients) if (c.readyState === 1) send(c, msg); }
       backToLobby(room);
       const err = startGame(room, null);
       if (err) { broadcast(room); return errTo(ws, err); }
-      return notice(room, '🔄 Host started a fresh round with a new word');
+      return notice(room, wasDone ? '✅ That word was already played. It will never come again. New word dealt' : '⏭ Host skipped the word. New word dealt');
     }
     case 'undo':
       if (!hostOnly() || !room.undo || !['elim', 'whiteguess', 'over'].includes(room.phase)) return;
@@ -4185,6 +4200,7 @@ wss.on('connection', (ws, req) => {
   try { ws.cid = clean(new URL(req.url, 'http://x').searchParams.get('c') || '', 24); } catch (e) { ws.cid = ''; }
   ws.uid = rid(); ws.since = Date.now(); ws.ip = ipOf(req); ws.ua = String(req.headers['user-agent'] || '').slice(0, 220);
   ws.on('pong', () => { ws.isAlive = true; });
+  if (DONE.size) send(ws, { t: 'wdone', keys: [...DONE] });
   ws.on('message', (raw) => {
     ws.isAlive = true;
     let m;

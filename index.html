@@ -6774,6 +6774,7 @@ body.tpmode #namechip{display:none!important}
       if (session) ws.send(JSON.stringify({ t: 'rejoin', code: session.code, token: session.token }));
       if (L && L.plCode) ws.send(JSON.stringify({ t: 'plnew', code: L.plCode, name: load('uc.name') || 'Host' }));
       if (PG && mode === 'plguest') ws.send(JSON.stringify({ t: 'join', code: PG.code, name: PG.name }));
+      var dl = loadList('uc.done'); if (dl.length) ws.send(JSON.stringify({ t: 'wdone', keys: dl.slice(-3000) }));
       var q = queue; queue = []; q.forEach(function (m) { ws.send(JSON.stringify(m)); });
     };
     ws.onmessage = function (ev) {
@@ -6843,6 +6844,7 @@ body.tpmode #namechip{display:none!important}
     else if (m.t === 'photo') { var pk = String(m.name).trim().toLowerCase(); if (m.data) photoMap[pk] = m.data; else delete photoMap[pk]; if (S) render(); }
     else if (m.t === 'chatlog') { chatList = (m.list || []).filter(function (x) { return x.sys || !isMuted(x.name); }); chatUnread = 0; paintChat(); }
     else if (m.t === 'chat') { if (m.m && !m.m.sys && isMuted(m.m.name)) return; chatList.push(m.m); if (chatList.length > 60) chatList.shift(); if (!chatOpen && !(m.m.id && CS() && m.m.id === CS().me.id)) { chatUnread++; if (!m.m.sys) { floatChat(m.m); buzz(90); } } paintChat(); }
+    else if (m.t === 'wdone') { if (Array.isArray(m.keys)) { var dn = {}; loadList('uc.done').concat(m.keys).forEach(function (k) { dn[k] = 1; }); store('uc.done', JSON.stringify(Object.keys(dn))); } }
     else if (m.t === 'words') { // the lobby's "already played" memory, kept on this phone
       if (Array.isArray(m.used)) store('uc.used', JSON.stringify(m.used));
       if (Array.isArray(m.recent)) store('uc.recent', JSON.stringify(m.recent));
@@ -7350,7 +7352,8 @@ body.tpmode #namechip{display:none!important}
     }
     hostbar.className = 'hostbar';
     fill(hostbar, h('span', { class: 'hb-l' }, 'HOST'),
-      S.phase !== 'over' ? h('button', { class: 'btn small', type: 'button', onclick: function () { if (confirm('Scrap this round and deal a new word to everyone? Nobody gets points for it.')) send({ t: 'restart' }); } }, '🔄 New word') : null,
+      S.phase !== 'over' ? h('button', { class: 'btn small', type: 'button', onclick: function () { if (confirm('Skip this word and deal a new one to everyone? Nobody gets points for it.')) send({ t: 'restart' }); } }, '⏭ Skip word') : null,
+      S.phase !== 'over' ? h('button', { class: 'btn small', type: 'button', onclick: function () { if (confirm('Already played this word before? It will be saved and never come again. A new word will be dealt.')) send({ t: 'restart', done: true }); } }, '✅ Word already played') : null,
       S.canUndo ? h('button', { class: 'btn small', type: 'button', onclick: function () { if (confirm('Undo the last kick and vote again?')) send({ t: 'undo' }); } }, '↩ Undo kick') : null,
       h('button', { class: 'btn small', type: 'button', onclick: handOver }, '👑 Hand over'),
       S.phase !== 'over' ? h('button', { class: 'btn small', type: 'button', onclick: function () { if (confirm('Stop this round now and take everyone back to the lobby? Nobody gets points.')) send({ t: 'abort' }); } }, '🛑 End round') : null);
@@ -9520,6 +9523,8 @@ body.tpmode #namechip{display:none!important}
     var modes = (L && L.cfg && L.cfg.modes && L.cfg.modes.length) ? L.cfg.modes : ['mix'], mix = modes[0] === 'mix';
     var idx = PAIRS.map(function (_, i) { return i; }).filter(function (i) { return mix || modes.some(function (id) { return (' ' + (PAIRS[i][4] || '') + ' ').indexOf(' ' + id + ' ') >= 0; }); });
     if (!idx.length) idx = PAIRS.map(function (_, i) { return i; });
+    var doneK = {}; loadList('uc.done').forEach(function (k) { doneK[k] = 1; });
+    var notDone = idx.filter(function (i) { return !doneK[KEYS[i]]; }); if (notDone.length) idx = notDone;
     var groupOf = function (i) { return mix ? (PAIRS[i][2] === 'meme' ? 'm' : 'n') : 'g'; };
     ['m', 'n', 'g'].forEach(function (gk) {
       var g = idx.filter(function (i) { return groupOf(i) === gk; });
@@ -9539,6 +9544,12 @@ body.tpmode #namechip{display:none!important}
     store('uc.used', JSON.stringify(Object.keys(used).filter(function (k) { return used[k]; })));
     store('uc.recent', JSON.stringify(recent)); store('uc.deck', null);
     return rnd(2) ? { civilian: pr[0], undercover: pr[1], cat: pr[3] } : { civilian: pr[1], undercover: pr[0], cat: pr[3] };
+  }
+  function markDone(pr) { // "this word was already played": never pick it again, on this phone and for everyone
+    if (!pr || !pr.civilian || !pr.undercover) return;
+    var k = pairKey(pr.civilian, pr.undercover), dl = loadList('uc.done');
+    if (dl.indexOf(k) < 0) { dl.push(k); store('uc.done', JSON.stringify(dl)); }
+    send({ t: 'wdone', keys: [k] });
   }
   function autoCounts(n) { return { u: Math.max(1, Math.floor((n - 1) / 4)), w: n >= 6 ? (n >= 12 ? 2 : 1) : 0 }; }
   function syncCounts() { if (!L.cfg.manual) { var a = autoCounts(L.roster.length); L.cfg.u = a.u; L.cfg.w = a.w; } }
@@ -9744,9 +9755,13 @@ body.tpmode #namechip{display:none!important}
     function roundTools(withUndo) {
       return h('div', { class: 'hostbar' }, h('span', { class: 'hb-l' }, 'ROUND'),
         h('button', { class: 'btn small', type: 'button', onclick: function () {
-          if (!confirm('Scrap this round and deal a new word to everyone? Nobody gets points for it.')) return;
-          dealRoles(); toast('🔄 Fresh round with a new word'); go('spin');
-        } }, '🔄 New word'),
+          if (!confirm('Skip this word and deal a new one to everyone? Nobody gets points for it.')) return;
+          dealRoles(); toast('⏭ Word skipped. New word dealt'); go('spin');
+        } }, '⏭ Skip word'),
+        h('button', { class: 'btn small', type: 'button', onclick: function () {
+          if (!confirm('Already played this word before? It will be saved and never come again. A new word will be dealt.')) return;
+          markDone(L.pair); dealRoles(); toast('✅ Saved. That word will never come again'); go('spin');
+        } }, '✅ Word already played'),
         withUndo && L.undo ? h('button', { class: 'btn small', type: 'button', onclick: function () {
           if (!confirm('Undo the last kick?')) return;
           unscoreGame(); unUcBonus();
